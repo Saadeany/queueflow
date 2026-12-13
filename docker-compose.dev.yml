@@ -1,0 +1,13 @@
+# Local development override. Use together with the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db redis
+# Publishes Postgres on 127.0.0.1:${DB_PORT:-5433} and Redis on 127.0.0.1:6379, and creates the
+# queueflow_test database (used by the integration tests) when the volume is first initialised.
+services:
+  db:
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    volumes:
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"

@@ -1,0 +1,73 @@
+# Production-like stack: Postgres + Redis + one-shot migrations + the app.
+#   docker compose up --build -d
+# Reads variables from ./.env (see .env.example). SESSION_SECRET is required.
+name: queueflow
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: queueflow
+      POSTGRES_USER: queueflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-queueflow}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U queueflow -d queueflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: .
+    command: ["node", "scripts/migrate.mjs"]
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://queueflow:${POSTGRES_PASSWORD:-queueflow}@db:5432/queueflow
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: postgresql://queueflow:${POSTGRES_PASSWORD:-queueflow}@db:5432/queueflow
+      REDIS_URL: redis://redis:6379
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env (32+ chars, e.g. openssl rand -base64 48)}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      # Empty = secure cookies (default in production). Set COOKIE_SECURE=false only for plain-HTTP testing on non-localhost hosts.
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      ENABLE_DEMO: ${ENABLE_DEMO:-false}
+      ALLOW_DEMO_IN_PRODUCTION: ${ALLOW_DEMO_IN_PRODUCTION:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Email: set SMTP_HOST + EMAIL_FROM for real delivery, or EMAIL_TRANSPORT=log to only log emails (links included).
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:
